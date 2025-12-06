@@ -6,36 +6,40 @@ import (
 	"time"
 
 	"github.com/billie-coop/loco/internal/llm"
-	"github.com/billie-coop/loco/internal/tui/components/anim"
+	"github.com/billie-coop/loco/internal/tui/components/core"
 	"github.com/billie-coop/loco/internal/tui/styles"
+	"github.com/charmbracelet/bubbles/v2/spinner"
 	tea "github.com/charmbracelet/bubbletea/v2"
 	"github.com/charmbracelet/lipgloss/v2"
 )
 
-// TickMsg is sent to update the timer display
-type TickMsg time.Time
 
 // ToolMessage represents a tool execution message in the chat
 type ToolMessage struct {
 	message   llm.Message
 	width     int
-	spinner   *anim.Spinner
+	spinner   spinner.Model
 	expanded  bool
 	startTime time.Time
 	isRunning bool
+	timerID   string // Unique ID for this tool message timer
 }
 
 // NewToolMessage creates a new tool message component
 func NewToolMessage(msg llm.Message) *ToolMessage {
+	// Generate unique timer ID using tool name and timestamp
+	timerID := fmt.Sprintf("tool-%s-%d", msg.ToolExecution.Name, time.Now().UnixNano())
+	
 	tm := &ToolMessage{
 		message:   msg,
 		expanded:  true, // Start expanded
 		startTime: time.Now(),
+		timerID:   timerID,
 	}
 
 	// Create spinner for pending/running states
 	if msg.ToolExecution != nil && (msg.ToolExecution.Status == "pending" || msg.ToolExecution.Status == "running") {
-		tm.spinner = anim.NewSpinner(anim.SpinnerDots)
+		tm.spinner = spinner.New(spinner.WithSpinner(spinner.Dot))
 		tm.isRunning = true
 	}
 
@@ -45,7 +49,11 @@ func NewToolMessage(msg llm.Message) *ToolMessage {
 // doTick returns a tick command for timer updates
 func (tm *ToolMessage) doTick() tea.Cmd {
 	return tea.Tick(100*time.Millisecond, func(t time.Time) tea.Msg {
-		return TickMsg(t)
+		return core.TickMsg{
+			Time:    t,
+			Elapsed: time.Since(tm.startTime),
+			ID:      tm.timerID,
+		}
 	})
 }
 
@@ -53,11 +61,9 @@ func (tm *ToolMessage) doTick() tea.Cmd {
 func (tm *ToolMessage) Init() tea.Cmd {
 	var cmds []tea.Cmd
 	
-	if tm.spinner != nil {
-		cmds = append(cmds, tm.spinner.Init())
-	}
-	
 	if tm.isRunning {
+		// Start both spinner and timer
+		cmds = append(cmds, tm.spinner.Tick)
 		cmds = append(cmds, tm.doTick())
 	}
 	
@@ -69,9 +75,9 @@ func (tm *ToolMessage) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	
 	switch msg := msg.(type) {
-	case TickMsg:
-		// Continue ticking if still running
-		if tm.isRunning {
+	case core.TickMsg:
+		// Only handle ticks meant for this tool message
+		if msg.ID == tm.timerID && tm.isRunning {
 			cmds = append(cmds, tm.doTick())
 		}
 		
@@ -83,11 +89,9 @@ func (tm *ToolMessage) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	
 	// Handle spinner updates for running tools
-	if tm.spinner != nil && tm.isRunning {
-		s, cmd := tm.spinner.Update(msg)
-		if sp, ok := s.(*anim.Spinner); ok {
-			tm.spinner = sp
-		}
+	if tm.isRunning {
+		var cmd tea.Cmd
+		tm.spinner, cmd = tm.spinner.Update(msg)
 		if cmd != nil {
 			cmds = append(cmds, cmd)
 		}
@@ -115,7 +119,7 @@ func (tm *ToolMessage) View() string {
 	}
 
 	// Add spinner and elapsed time if pending/running
-	if tm.spinner != nil && (tm.message.ToolExecution.Status == "pending" || tm.message.ToolExecution.Status == "running") {
+	if tm.isRunning && (tm.message.ToolExecution.Status == "pending" || tm.message.ToolExecution.Status == "running") {
 		elapsed := time.Since(tm.startTime).Round(100 * time.Millisecond)
 		header = fmt.Sprintf("%s %s  ⏱ %s", header, tm.spinner.View(), elapsed)
 	}
@@ -167,7 +171,6 @@ func (tm *ToolMessage) SetMessage(msg llm.Message) {
 
 	// Stop spinner and timer if completed
 	if msg.ToolExecution != nil && (msg.ToolExecution.Status == "complete" || msg.ToolExecution.Status == "error") {
-		tm.spinner = nil
 		tm.isRunning = false
 	}
 }

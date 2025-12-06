@@ -9,6 +9,7 @@ import (
 	"github.com/billie-coop/loco/internal/session"
 	"github.com/billie-coop/loco/internal/tui/components/core"
 	"github.com/billie-coop/loco/internal/tui/styles"
+	"github.com/charmbracelet/bubbles/v2/progress"
 	tea "github.com/charmbracelet/bubbletea/v2"
 	"github.com/charmbracelet/lipgloss/v2"
 )
@@ -55,12 +56,9 @@ type SidebarModel struct {
 
 	// Timer for analysis tracking
 	analysisTimer *core.Timer
-
-	// Animation components (disabled)
-	// thinkingSpinner  *anim.Spinner
-	// gradientText     *styles.AnimatedGradientText
-	// gradientBar      *anim.GradientBar
-	// animating        bool
+	
+	// Progress bar for analysis
+	progressBar progress.Model
 }
 
 // Ensure SidebarModel implements required interfaces
@@ -69,12 +67,15 @@ var _ core.Sizeable = (*SidebarModel)(nil)
 
 // NewSidebar creates a new sidebar component
 func NewSidebar() *SidebarModel {
+	prog := progress.New(
+		progress.WithDefaultGradient(),
+		progress.WithWidth(20),
+	)
+	
 	return &SidebarModel{
 		modelUsage:    make(map[string]int),
 		analysisTimer: core.NewTimer("analysis", 100*time.Millisecond),
-		// thinkingSpinner: anim.NewSpinner(anim.SpinnerGradient).WithLabel("Processing"),
-		// gradientText:    styles.NewAnimatedGradientText("LOCO"),
-		// gradientBar:     anim.NewGradientBar(20),
+		progressBar:   prog,
 	}
 }
 
@@ -452,12 +453,10 @@ func (s *SidebarModel) renderAnalysisTiers(content *strings.Builder) {
 			content.WriteString("\n")
 			// Show animated gradient progress bar
 			if s.analysisState.TotalFiles > 0 {
-				progress := float64(s.analysisState.CompletedFiles) / float64(s.analysisState.TotalFiles)
-				filled := int(20 * progress)
-				bar := strings.Repeat("█", filled) + strings.Repeat("░", 20-filled)
-				content.WriteString(theme.S().Success.Render(bar))
+				progressPercent := float64(s.analysisState.CompletedFiles) / float64(s.analysisState.TotalFiles)
+				content.WriteString(s.progressBar.ViewAs(progressPercent))
 			} else {
-				content.WriteString(dimStyle.Render(strings.Repeat("░", 20)))
+				content.WriteString(s.progressBar.ViewAs(0.0))
 			}
 		} else {
 			content.WriteString(pendingStyle.Render(fmt.Sprintf("%s Detailed", detailedIcon)))
